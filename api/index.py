@@ -1,40 +1,11 @@
 import sys
 from pathlib import Path
 
+# Ensure root repository directory is on sys.path for Vercel Python runtime
 ROOT_DIR = Path(__file__).resolve().parent.parent
 if str(ROOT_DIR) not in sys.path:
     sys.path.insert(0, str(ROOT_DIR))
 
 from app.main import app
-
-__all__ = ["app"]
-        # 1. Check if Vercel passed path via query parameter from rewrite (:path* or (.*))
-        if "path" in parsed_qs and parsed_qs["path"]:
-            sub = parsed_qs["path"][0].lstrip("/")
-            target_path = f"/api/{sub}"
-            del parsed_qs["path"]
-            scope["query_string"] = urlencode(parsed_qs, doseq=True).encode("utf-8")
-        elif "0" in parsed_qs and parsed_qs["0"]:
-            sub = parsed_qs["0"][0].lstrip("/")
-            target_path = f"/api/{sub}"
-            del parsed_qs["0"]
-            scope["query_string"] = urlencode(parsed_qs, doseq=True).encode("utf-8")
-        elif raw_path in ("/api/index.py", "/api", "/api/"):
-            target_path = "/api/health"
-
-        # 2. Check x-matched-path header if target_path still unresolved
-        if not target_path or target_path in ("/api/index.py", "/api", "/api/"):
-            for h_name, h_val in scope.get("headers", []):
-                if h_name.lower() == b"x-matched-path":
-                    val = h_val.decode("utf-8")
-                    if val.startswith("/api/") and val not in ("/api/index.py", "/api", "/api/"):
-                        target_path = val
-                    break
-
-        if target_path:
-            scope["path"] = target_path
-
-    await fastapi_app(scope, receive, send)
-
 
 __all__ = ["app"]

@@ -55,6 +55,18 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+
+@app.middleware("http")
+async def vercel_serverless_routing_middleware(request: Request, call_next):
+    """Normalize Vercel serverless function rewrites where subpaths arrive via query parameter or header."""
+    path_param = request.query_params.get("path")
+    if request.url.path == "/api/index.py" and path_param:
+        clean_sub = path_param.lstrip("/")
+        request.scope["path"] = f"/api/{clean_sub}"
+    elif request.url.path in ("/api/index.py", "/api", "/api/"):
+        request.scope["path"] = "/api/health"
+    return await call_next(request)
+
 if (STATIC_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(STATIC_DIR / "assets")), name="assets")
 elif (BASE_DIR / "assets").exists():
@@ -233,12 +245,9 @@ async def serve_svg_favicon() -> Response:
 @app.get("/api/index.py")
 @app.get("/api")
 @app.get("/api/")
-async def health(request: Request) -> dict[str, Any]:
+async def health() -> dict[str, Any]:
     return {
         "status": "ok",
-        "url_path": request.url.path,
-        "query_params": dict(request.query_params),
-        "headers": dict(request.headers),
         "model": MODEL_BUNDLE.cv_metrics,
         "feature_importances": MODEL_BUNDLE.feature_importances,
     }
