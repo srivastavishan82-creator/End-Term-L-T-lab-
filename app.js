@@ -134,7 +134,7 @@ async function parseApiResponse(response) {
   if (!rawText || !rawText.trim()) {
     if (response.status === 404 || response.status === 405) {
       throw new Error(
-        `FastAPI backend route unavailable (HTTP ${response.status}). Start the server with "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000" and open http://127.0.0.1:8000.`
+        `Backend service route unavailable (HTTP ${response.status}). Please try again shortly.`
       );
     }
     throw new Error(`Server returned an empty response (HTTP ${response.status}).`);
@@ -145,7 +145,7 @@ async function parseApiResponse(response) {
     data = JSON.parse(rawText);
   } catch {
     throw new Error(
-      `Server returned a non-JSON response (HTTP ${response.status}). Make sure the FastAPI server is running at http://127.0.0.1:8000.`
+      `Server returned an invalid response (HTTP ${response.status}). Please check server logs.`
     );
   }
 
@@ -234,14 +234,15 @@ function renderModelSection(modelMetrics, featureImportances) {
 async function loadInitialHealth() {
   const candidates = window.location.protocol === 'file:'
     ? ['http://127.0.0.1:8000']
-    : ['', 'http://127.0.0.1:8000'];
+    : ['', '/api'];
 
   for (const base of candidates) {
     try {
-      const res = await fetch(`${base}/api/health`);
+      const url = base === '/api' ? '/api/health' : `${base}/api/health`;
+      const res = await fetch(url);
       const data = await parseApiResponse(res);
       if (data && data.status === 'ok') {
-        state.apiBase = base;
+        state.apiBase = base === '/api' ? '' : base;
         renderModelSection(data.model, data.feature_importances);
         return;
       }
@@ -252,7 +253,7 @@ async function loadInitialHealth() {
 
   els.statusText.textContent = 'Backend offline';
   showError(
-    'Python FastAPI backend is not reachable. Start it in terminal with "python -m uvicorn app.main:app --host 127.0.0.1 --port 8000" and open http://127.0.0.1:8000.'
+    'Backend API service is temporarily unreachable. Please refresh in a moment.'
   );
 }
 

@@ -6,4 +6,3 @@ scikit-learn>=1.5.0
 python-multipart>=0.0.9
 aiofiles>=24.1.0
 pydantic>=2.7.0
-httpx2>=0.1.0

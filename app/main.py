@@ -229,6 +229,10 @@ async def serve_svg_favicon() -> Response:
 
 
 @app.get("/api/health")
+@app.get("/health")
+@app.get("/api/index.py")
+@app.get("/api")
+@app.get("/api/")
 async def health() -> dict[str, Any]:
     return {
         "status": "ok",
@@ -238,6 +242,7 @@ async def health() -> dict[str, Any]:
 
 
 @app.get("/api/template.csv")
+@app.get("/template.csv")
 async def download_template_csv() -> PlainTextResponse:
     return PlainTextResponse(
         content=CSV_TEMPLATE_HEADER,
@@ -247,6 +252,7 @@ async def download_template_csv() -> PlainTextResponse:
 
 
 @app.post("/api/analyze/upload")
+@app.post("/analyze/upload")
 async def analyze_upload(
     file: UploadFile = File(...),
     imputation_method: str = Form("cohort_median"),
@@ -280,6 +286,7 @@ async def analyze_upload(
 
 
 @app.post("/api/analyze/single")
+@app.post("/analyze/single")
 async def analyze_single_student(payload: SingleStudentRequest) -> dict[str, Any]:
     """Clean and score a single manually entered student record (optionally using uploaded CSV cohort)."""
     sid_clean = payload.student_id.strip()
