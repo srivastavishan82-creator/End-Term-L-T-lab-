@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -233,9 +233,12 @@ async def serve_svg_favicon() -> Response:
 @app.get("/api/index.py")
 @app.get("/api")
 @app.get("/api/")
-async def health() -> dict[str, Any]:
+async def health(request: Request) -> dict[str, Any]:
     return {
         "status": "ok",
+        "url_path": request.url.path,
+        "query_params": dict(request.query_params),
+        "headers": dict(request.headers),
         "model": MODEL_BUNDLE.cv_metrics,
         "feature_importances": MODEL_BUNDLE.feature_importances,
     }
