@@ -1,3 +1,4 @@
+import json
 import sys
 from pathlib import Path
 from urllib.parse import parse_qs, urlencode
@@ -16,6 +17,26 @@ async def app(scope, receive, send):
         raw_path = scope.get("path", "")
         qs = scope.get("query_string", b"").decode("utf-8")
         parsed_qs = parse_qs(qs, keep_blank_values=True)
+        headers = {k.decode("utf-8"): v.decode("utf-8") for k, v in scope.get("headers", [])}
+
+        if "debug_scope" in raw_path or "debug_scope" in qs:
+            body = json.dumps({
+                "scope_path": raw_path,
+                "scope_qs": qs,
+                "parsed_qs": parsed_qs,
+                "headers": headers,
+                "method": scope.get("method"),
+            }).encode("utf-8")
+            await send({
+                "type": "http.response.start",
+                "status": 200,
+                "headers": [
+                    (b"content-type", b"application/json"),
+                    (b"content-length", str(len(body)).encode("utf-8")),
+                ],
+            })
+            await send({"type": "http.response.body", "body": body, "more_body": False})
+            return
 
         target_path = None
         # 1. Check if Vercel passed path via query parameter from rewrite (:path* or (.*))
