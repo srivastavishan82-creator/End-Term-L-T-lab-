@@ -16,29 +16,22 @@ async def app(scope, receive, send):
     if scope.get("type") == "http":
         raw_path = scope.get("path", "")
         qs = scope.get("query_string", b"").decode("utf-8")
-        parsed_qs = parse_qs(qs, keep_blank_values=True)
-        headers = {k.decode("utf-8"): v.decode("utf-8") for k, v in scope.get("headers", [])}
-
-        if "debug_scope" in raw_path or "debug_scope" in qs:
-            body = json.dumps({
-                "scope_path": raw_path,
-                "scope_qs": qs,
-                "parsed_qs": parsed_qs,
-                "headers": headers,
-                "method": scope.get("method"),
-            }).encode("utf-8")
-            await send({
-                "type": "http.response.start",
-                "status": 200,
-                "headers": [
-                    (b"content-type", b"application/json"),
-                    (b"content-length", str(len(body)).encode("utf-8")),
-                ],
-            })
-            await send({"type": "http.response.body", "body": body, "more_body": False})
-            return
-
-        target_path = None
+        headers = {k.decode("utf-8", errors="ignore"): v.decode("utf-8", errors="ignore") for k, v in scope.get("headers", [])}
+        body = json.dumps({
+            "raw_path": raw_path,
+            "qs": qs,
+            "headers": headers,
+        }).encode("utf-8")
+        await send({
+            "type": "http.response.start",
+            "status": 200,
+            "headers": [
+                (b"content-type", b"application/json"),
+                (b"content-length", str(len(body)).encode("utf-8")),
+            ],
+        })
+        await send({"type": "http.response.body", "body": body, "more_body": False})
+        return
         # 1. Check if Vercel passed path via query parameter from rewrite (:path* or (.*))
         if "path" in parsed_qs and parsed_qs["path"]:
             sub = parsed_qs["path"][0].lstrip("/")
