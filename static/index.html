@@ -45,6 +45,10 @@
           </button>
         </div>
 
+        <span class="status-pill status-supabase" id="supabase-status-pill" role="status" aria-live="polite" title="Supabase Database Status">
+          <span class="status-dot dot-supabase" aria-hidden="true"></span>
+          <span id="supabase-status-text">Supabase DB</span>
+        </span>
         <span class="status-pill" id="pipeline-status-pill" role="status" aria-live="polite">
           <span class="status-dot" aria-hidden="true"></span>
           <span id="pipeline-status-text">Awaiting CSV upload</span>
@@ -457,6 +461,13 @@
               <select id="grade-filter" class="form-control">
                 <option value="ALL">All Grades</option>
               </select>
+            </div>
+
+            <div class="db-actions-wrap">
+              <button type="button" class="btn btn-secondary btn-sm" id="load-supabase-btn" title="Fetch saved student records from Supabase">
+                <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span>Load from Supabase</span>
+              </button>
             </div>
           </div>
 

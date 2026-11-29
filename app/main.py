@@ -19,6 +19,14 @@ from pydantic import BaseModel, Field
 
 from app.data_cleaner import clean_school_dataset, parse_messy_csv_rows
 from app.predictor import MODEL_BUNDLE, predict_dropout_risk
+from app.supabase_client import (
+    check_supabase_health,
+    fetch_saved_students,
+    fetch_student_interventions,
+    save_dataset_upload_cohort,
+    save_intervention_note,
+    save_single_student_prediction,
+)
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 STATIC_DIR = BASE_DIR / "static"
@@ -160,6 +168,25 @@ def _build_full_response(
     ]
     cleaned_csv = _rows_to_csv(predictions, export_cols)
 
+    # Persist batch and student predictions to Supabase
+    supabase_sync: dict[str, Any] = {"success": False, "status": "pending"}
+    try:
+        supabase_sync = save_dataset_upload_cohort(
+            filename=source_label.replace("upload:", ""),
+            imputation_method=imputation_method,
+            dedup_mode=dedup_mode,
+            summary=audit.summary,
+            students=enriched_students,
+            audit_diffs={
+                "duplicates_removed": audit.duplicates_removed,
+                "scale_conversions": audit.scale_conversions,
+                "imputed_cells": audit.imputed_cells,
+                "fee_fixes": audit.fee_fixes,
+            },
+        )
+    except Exception as exc:
+        supabase_sync = {"success": False, "error": str(exc)}
+
     return cast(
         dict[str, Any],
         _json_safe(
@@ -177,6 +204,7 @@ def _build_full_response(
                 "model_metrics": ml_output["model_metrics"],
                 "feature_importances": ml_output["feature_importances"],
                 "cleaned_csv": cleaned_csv,
+                "supabase_sync": supabase_sync,
             }
         ),
     )
@@ -246,10 +274,12 @@ async def serve_svg_favicon() -> Response:
 @app.get("/api")
 @app.get("/api/")
 async def health() -> dict[str, Any]:
+    sb_health = check_supabase_health()
     return {
         "status": "ok",
         "model": MODEL_BUNDLE.cv_metrics,
         "feature_importances": MODEL_BUNDLE.feature_importances,
+        "supabase": sb_health,
     }
 
 
@@ -364,6 +394,13 @@ async def analyze_single_student(payload: SingleStudentRequest) -> dict[str, Any
         None,
     )
 
+    supabase_sync: dict[str, Any] = {"success": False, "status": "pending"}
+    if matched_pred:
+        try:
+            supabase_sync = save_single_student_prediction(matched_pred, matched_lineage)
+        except Exception as exc:
+            supabase_sync = {"success": False, "error": str(exc)}
+
     return cast(
         dict[str, Any],
         _json_safe(
@@ -372,6 +409,58 @@ async def analyze_single_student(payload: SingleStudentRequest) -> dict[str, Any
                 "lineage": matched_lineage,
                 "duplicate_merged": dup_hit,
                 "imputation_method": payload.imputation_method,
+                "supabase_sync": supabase_sync,
             }
         ),
     )
+
+
+class InterventionRequest(BaseModel):
+    student_id: str = Field(min_length=1)
+    action_type: str = Field(min_length=1)
+    notes: str = Field(min_length=1)
+    advisor_id: str = Field(default="FAC-2026")
+    student_name: str | None = Field(default=None)
+    student_record_id: str | None = Field(default=None)
+
+
+@app.get("/api/supabase/status")
+@app.get("/supabase/status")
+async def supabase_status() -> dict[str, Any]:
+    """Report Supabase database connection and table readiness."""
+    return check_supabase_health()
+
+
+@app.get("/api/supabase/students")
+@app.get("/supabase/students")
+async def supabase_students(
+    limit: int = 150,
+    risk_tier: str | None = None,
+    grade_level: str | None = None,
+) -> dict[str, Any]:
+    """Retrieve saved student cohort records from Supabase."""
+    students = fetch_saved_students(limit=limit, risk_tier=risk_tier, grade_level=grade_level)
+    return {"status": "ok", "count": len(students), "students": students}
+
+
+@app.get("/api/supabase/interventions")
+@app.get("/supabase/interventions")
+async def supabase_get_interventions(student_id: str | None = None, limit: int = 50) -> dict[str, Any]:
+    """Fetch logged retention intervention history from Supabase."""
+    records = fetch_student_interventions(student_id=student_id, limit=limit)
+    return {"status": "ok", "count": len(records), "interventions": records}
+
+
+@app.post("/api/supabase/interventions")
+@app.post("/supabase/interventions")
+async def supabase_save_intervention(payload: InterventionRequest) -> dict[str, Any]:
+    """Record an advisor intervention action in Supabase."""
+    res = save_intervention_note(
+        student_id=payload.student_id,
+        action_type=payload.action_type,
+        notes=payload.notes,
+        advisor_id=payload.advisor_id,
+        student_name=payload.student_name,
+        student_record_id=payload.student_record_id,
+    )
+    return res

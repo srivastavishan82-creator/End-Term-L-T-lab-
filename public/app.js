@@ -22,6 +22,8 @@ const els = {
 
   statusPill: document.getElementById('pipeline-status-pill'),
   statusText: document.getElementById('pipeline-status-text'),
+  supabaseStatusPill: document.getElementById('supabase-status-pill'),
+  supabaseStatusText: document.getElementById('supabase-status-text'),
   imputationSelect: document.getElementById('imputation-select'),
   dedupSelect: document.getElementById('dedup-select'),
   dropzone: document.getElementById('csv-dropzone'),
@@ -71,6 +73,7 @@ const els = {
   // Directory tab
   studentSearch: document.getElementById('student-search'),
   gradeFilter: document.getElementById('grade-filter'),
+  loadSupabaseBtn: document.getElementById('load-supabase-btn'),
   studentsTable: document.getElementById('students-table'),
   studentsTbody: document.getElementById('students-tbody'),
   tableSortStatus: document.getElementById('table-sort-status'),
@@ -231,6 +234,25 @@ function renderModelSection(modelMetrics, featureImportances) {
   `;
 }
 
+function updateSupabaseStatus(sb) {
+  if (!els.supabaseStatusPill || !els.supabaseStatusText) return;
+  if (sb && sb.connected) {
+    if (sb.tables_ready) {
+      els.supabaseStatusPill.className = 'status-pill status-supabase';
+      els.supabaseStatusText.textContent = 'Supabase Connected';
+      els.supabaseStatusPill.title = 'Supabase Database connected & schema verified';
+    } else {
+      els.supabaseStatusPill.className = 'status-pill status-supabase is-pending';
+      els.supabaseStatusText.textContent = 'Supabase: Run SQL Schema';
+      els.supabaseStatusPill.title = 'Supabase online; please execute supabase_schema.sql in Supabase SQL Editor';
+    }
+  } else {
+    els.supabaseStatusPill.className = 'status-pill status-supabase is-error';
+    els.supabaseStatusText.textContent = 'Supabase: Standby';
+    els.supabaseStatusPill.title = sb?.error || 'Supabase connection standby';
+  }
+}
+
 async function loadInitialHealth() {
   const candidates = window.location.protocol === 'file:'
     ? ['http://127.0.0.1:8000']
@@ -244,6 +266,9 @@ async function loadInitialHealth() {
       if (data && data.status === 'ok') {
         state.apiBase = base === '/api' ? '' : base;
         renderModelSection(data.model, data.feature_importances);
+        if (data.supabase) {
+          updateSupabaseStatus(data.supabase);
+        }
         return;
       }
     } catch {
@@ -279,7 +304,13 @@ async function runUploadAnalysis() {
 
     state.payload = data;
     renderAll();
-    setLoading(false, `Cleaned ${data.cleaning_summary.clean_rows} students`);
+    
+    let msg = `Cleaned ${data.cleaning_summary.clean_rows} students`;
+    if (data.supabase_sync?.success) {
+      msg += ' • Saved to Supabase';
+      updateSupabaseStatus({ connected: true, tables_ready: true });
+    }
+    setLoading(false, msg);
   } catch (err) {
     setLoading(false, 'Pipeline error');
     showError(err.message || 'Unable to run Python cleaning pipeline.');
@@ -773,11 +804,108 @@ function openStudentModal(studentId) {
         `).join('')}
       </select>
     </div>
+
+    <div class="dialog-section">
+      <h2>Supabase Retention Intervention Log</h2>
+      <div id="modal-interventions-list" class="intervention-log-card">
+        <p style="color:var(--ink-muted); margin:0;">Loading logged interventions from Supabase...</p>
+      </div>
+
+      <form id="modal-intervention-form" style="margin-block-start:0.75rem; display:grid; gap:0.5rem;">
+        <label for="modal-action-taken" class="field-label">Log Action or Advisor Note</label>
+        <input type="text" id="modal-action-taken" class="form-control" placeholder="Action taken (e.g. Scheduled parent conference, Fee installment approved)" required>
+        <textarea id="modal-counselor-notes" class="form-control" rows="2" placeholder="Detailed counselor observations &amp; next follow-up date..."></textarea>
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+          <span id="modal-sync-feedback" style="font-size:0.78rem; color:var(--ink-muted);"></span>
+          <button type="submit" class="btn btn-secondary btn-sm" id="modal-save-intervention-btn">
+            Save Note to Supabase
+          </button>
+        </div>
+      </form>
+    </div>
   `;
 
-  document.getElementById('modal-intervention-select').addEventListener('change', (e) => {
+  const statusSelect = document.getElementById('modal-intervention-select');
+  statusSelect.addEventListener('change', (e) => {
     state.interventions[student.student_id] = e.target.value;
     renderStudentsDirectory();
+  });
+
+  const loadHistory = async () => {
+    const listEl = document.getElementById('modal-interventions-list');
+    if (!listEl) return;
+    try {
+      const res = await fetch(`${state.apiBase}/api/supabase/interventions?student_id=${encodeURIComponent(student.student_id)}`);
+      const data = await parseApiResponse(res);
+      if (data.interventions && data.interventions.length > 0) {
+        listEl.innerHTML = data.interventions.map(item => `
+          <div class="intervention-item">
+            <div class="intervention-log-meta">
+              <strong>${esc(item.action_taken || 'Counselor Note')}</strong>
+              <span>${esc(item.status || 'Active')} &bull; ${new Date(item.created_at || Date.now()).toLocaleDateString()}</span>
+            </div>
+            ${item.notes ? `<p style="margin:0.25rem 0 0 0;">${esc(item.notes)}</p>` : ''}
+            <small style="color:var(--ink-muted)">Logged by: ${esc(item.counselor_name || 'Counselor')}</small>
+          </div>
+        `).join('');
+      } else {
+        listEl.innerHTML = '<p style="color:var(--ink-muted); margin:0;">No previous counselor notes recorded for this student.</p>';
+      }
+    } catch {
+      listEl.innerHTML = '<p style="color:var(--ink-muted); margin:0;">Supabase notes will appear here once tables are initialized.</p>';
+    }
+  };
+
+  loadHistory();
+
+  const form = document.getElementById('modal-intervention-form');
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const actionInput = document.getElementById('modal-action-taken');
+    const notesInput = document.getElementById('modal-counselor-notes');
+    const feedback = document.getElementById('modal-sync-feedback');
+    const saveBtn = document.getElementById('modal-save-intervention-btn');
+
+    if (!actionInput.value.trim()) return;
+
+    saveBtn.disabled = true;
+    feedback.textContent = 'Saving to Supabase...';
+
+    const currentUser = (sessionStorage.getItem('edushield_user') || localStorage.getItem('edushield_user'));
+    let counselorName = 'Academic Counselor';
+    try {
+      if (currentUser) counselorName = JSON.parse(currentUser).id || counselorName;
+    } catch {}
+
+    try {
+      const res = await fetch(`${state.apiBase}/api/supabase/interventions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          student_id: student.student_id,
+          action_taken: actionInput.value.trim(),
+          notes: notesInput.value.trim(),
+          counselor_name: counselorName,
+          status: statusSelect.value,
+        }),
+      });
+      const data = await parseApiResponse(res);
+      if (data.success) {
+        feedback.textContent = 'Saved to Supabase!';
+        feedback.style.color = '#059669';
+        actionInput.value = '';
+        notesInput.value = '';
+        await loadHistory();
+      } else {
+        feedback.textContent = data.error || 'Failed to save note';
+        feedback.style.color = '#dc2626';
+      }
+    } catch (err) {
+      feedback.textContent = err.message || 'Error saving to Supabase';
+      feedback.style.color = '#dc2626';
+    } finally {
+      saveBtn.disabled = false;
+    }
   });
 
   els.modal.showModal();
@@ -836,7 +964,10 @@ function initSandbox() {
               <strong style="font-size:1.1rem;">${esc(st.student_name)}</strong>
               <span class="tabular" style="color:var(--ink-muted)">(${esc(st.student_id)} &bull; ${esc(st.grade_level)})</span>
             </div>
-            ${tierBadgeHtml(st.risk_tier)}
+            <div style="display:flex; align-items:center; gap:0.5rem; flex-wrap:wrap;">
+              ${data.supabase_sync?.success ? '<span class="badge badge-teal" title="Persisted to Supabase student_records">✓ Saved to Supabase</span>' : ''}
+              ${tierBadgeHtml(st.risk_tier)}
+            </div>
           </div>
 
           <div class="kpi-card ${st.risk_tier === 'High Risk' ? 'kpi-rose' : (st.risk_tier === 'Medium Risk' ? 'kpi-amber' : 'kpi-emerald')}">
@@ -982,9 +1113,96 @@ function initAuth() {
   });
 }
 
+function initSupabaseLoad() {
+  if (!els.loadSupabaseBtn) return;
+  els.loadSupabaseBtn.addEventListener('click', async () => {
+    try {
+      els.loadSupabaseBtn.disabled = true;
+      els.loadSupabaseBtn.textContent = 'Loading...';
+      showError('');
+      const res = await fetch(`${state.apiBase}/api/supabase/students?limit=200`);
+      const data = await parseApiResponse(res);
+      if (!data.success) {
+        throw new Error(data.error || 'Failed to fetch students from Supabase');
+      }
+      if (!data.students || data.students.length === 0) {
+        showError('Supabase database is connected, but no student records have been saved yet. Upload a CSV file or analyze a student to populate the database.');
+        return;
+      }
+
+      const count = data.students.length;
+      const highCount = data.students.filter(s => s.risk_tier === 'High Risk').length;
+      const medCount = data.students.filter(s => s.risk_tier === 'Medium Risk').length;
+      const lowCount = data.students.filter(s => s.risk_tier === 'Low Risk').length;
+
+      state.payload = {
+        cleaning_summary: {
+          raw_rows: count,
+          clean_rows: count,
+          duplicates_removed_count: 0,
+          scale_conversions_count: 0,
+          cells_imputed_count: 0,
+          fee_fixes_count: 0,
+          data_quality_before_pct: 100,
+          data_quality_after_pct: 100,
+          imputation_method: 'supabase_store',
+          duplicates: [],
+          scale_conversions: [],
+          imputed_cells: [],
+          fee_fixes: [],
+          missing_values_before: { total: 0 },
+          missing_values_after: { total: 0 },
+        },
+        cohort_analytics: {
+          total_students: count,
+          at_risk_flagged: highCount + medCount,
+          high_risk_pct: count > 0 ? Math.round((highCount / count) * 100) : 0,
+          retention_forecast_pct: count > 0 ? Math.round((lowCount / count) * 100) : 100,
+          overdue_students_count: data.students.filter(s => s.fee_status === 'OVERDUE' || s.fee_due > 0).length,
+          currency_hint: 'INR',
+          tier_counts: {
+            'High Risk': highCount,
+            'Medium Risk': medCount,
+            'Low Risk': lowCount,
+          },
+          grade_distribution: {},
+          scatter_points: data.students.map(s => ({
+            student_id: s.student_id,
+            attendance_pct: s.attendance_pct,
+            marks_pct: s.marks_pct,
+            risk_tier: s.risk_tier,
+          })),
+        },
+        students: data.students,
+        cleaned_csv: null,
+      };
+
+      renderAll();
+      els.activeSourceBadge.textContent = `Supabase Records (${count} students)`;
+      setLoading(false, `Loaded ${count} records from Supabase`);
+      updateSupabaseStatus({ connected: true, tables_ready: true });
+
+      // Switch to Directory tab to show the loaded students
+      const dirTab = document.getElementById('tab-students');
+      if (dirTab) dirTab.click();
+    } catch (err) {
+      showError(`Supabase notice: ${err.message}. If tables are not created, run supabase_schema.sql in the Supabase Dashboard.`);
+    } finally {
+      if (els.loadSupabaseBtn) {
+        els.loadSupabaseBtn.disabled = false;
+        els.loadSupabaseBtn.innerHTML = `
+          <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>Load from Supabase</span>
+        `;
+      }
+    }
+  });
+}
+
 initTabs();
 initSortableHeaders();
 initSandbox();
+initSupabaseLoad();
 initAuth();
 renderEmptyDashboard();
 loadInitialHealth();

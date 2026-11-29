@@ -373,6 +373,21 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(body["cleaning_summary"]["clean_rows"], 3)
         self.assertEqual(body["cleaning_summary"]["missing_values_after"], 0)
 
+    def test_supabase_endpoints(self) -> None:
+        status_res = self.client.get("/api/supabase/status")
+        self.assertEqual(status_res.status_code, 200)
+        status_body = status_res.json()
+        self.assertIn("supabase_url", status_body)
+        self.assertIn("tables", status_body)
+
+        students_res = self.client.get("/api/supabase/students")
+        self.assertEqual(students_res.status_code, 200)
+        self.assertIn("students", students_res.json())
+
+        interventions_res = self.client.get("/api/supabase/interventions")
+        self.assertEqual(interventions_res.status_code, 200)
+        self.assertIn("interventions", interventions_res.json())
+
 
 if __name__ == "__main__":
     unittest.main()
