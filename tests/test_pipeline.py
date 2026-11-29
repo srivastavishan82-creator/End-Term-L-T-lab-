@@ -388,6 +388,40 @@ class TestApiEndpoints(unittest.TestCase):
         self.assertEqual(interventions_res.status_code, 200)
         self.assertIn("interventions", interventions_res.json())
 
+    def test_institutional_auth_endpoint(self) -> None:
+        # 1. Successful authentication with fixed ID and password
+        auth_ok = self.client.post(
+            "/api/auth/login",
+            json={"username": "FAC-2026", "password": "EduShield@2026"}
+        )
+        self.assertEqual(auth_ok.status_code, 200)
+        body = auth_ok.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["user"]["id"], "FAC-2026")
+        self.assertTrue(body["user"]["authenticated"])
+
+        # 2. Case-insensitive ID check
+        auth_admin = self.client.post(
+            "/api/auth/login",
+            json={"username": "ADMIN@EDUSHIELD.AI", "password": "EduShield@2026"}
+        )
+        self.assertEqual(auth_admin.status_code, 200)
+        self.assertTrue(auth_admin.json()["success"])
+
+        # 3. Invalid credentials rejected
+        bad_auth = self.client.post(
+            "/api/auth/login",
+            json={"username": "random_intruder", "password": "wrong_password"}
+        )
+        self.assertEqual(bad_auth.status_code, 401)
+        self.assertIn("Invalid Institutional ID or Password", bad_auth.json()["detail"])
+
+        bad_pw = self.client.post(
+            "/api/auth/login",
+            json={"username": "FAC-2026", "password": "incorrect_password"}
+        )
+        self.assertEqual(bad_pw.status_code, 401)
+
 
 if __name__ == "__main__":
     unittest.main()

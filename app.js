@@ -1091,7 +1091,7 @@ function initAuth() {
   };
 
   const user = getStoredUser();
-  if (user) {
+  if (user && user.authenticated) {
     if (els.userIdDisplay) els.userIdDisplay.textContent = user.id;
     if (els.userRoleDisplay) els.userRoleDisplay.textContent = user.role;
     if (els.userAvatarInitials) {
@@ -1101,6 +1101,11 @@ function initAuth() {
         ? (parts[0][0] + parts[1][0]).toUpperCase()
         : clean.slice(0, 2).toUpperCase() || 'FA';
     }
+  } else {
+    // Unauthorized: bounce back to institutional login portal
+    const isGitHubPages = window.location.hostname.includes('github.io');
+    window.location.replace(isGitHubPages ? 'index.html' : '/login');
+    return;
   }
 
   els.signOutBtn?.addEventListener('click', () => {

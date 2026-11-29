@@ -464,3 +464,35 @@ async def supabase_save_intervention(payload: InterventionRequest) -> dict[str, 
         student_record_id=payload.student_record_id,
     )
     return res
+
+
+class LoginVerificationRequest(BaseModel):
+    username: str = Field(min_length=1)
+    password: str = Field(min_length=1)
+    role: str | None = None
+
+
+@app.post("/api/auth/login")
+@app.post("/auth/login")
+async def verify_institutional_login(req: LoginVerificationRequest) -> dict[str, Any]:
+    """Verify fixed institutional credentials for faculty and admin access."""
+    valid_accounts: dict[str, dict[str, Any]] = {
+        "fac-2026": {"id": "FAC-2026", "passwords": {"edushield@2026", "retention2026"}, "role": "Faculty Homeroom Advisor"},
+        "admin@edushield.ai": {"id": "admin@edushield.ai", "passwords": {"edushield@2026", "retention2026"}, "role": "Director of Student Retention & Success"},
+        "dean@institution.edu": {"id": "dean@institution.edu", "passwords": {"edushield@2026", "retention2026"}, "role": "School Principal / Department Dean"},
+        "faculty@edushield.ai": {"id": "faculty@edushield.ai", "passwords": {"edushield@2026", "retention2026"}, "role": "Academic Advisory & Counseling Board"},
+    }
+    user_key = req.username.strip().lower()
+    pw = req.password.strip().lower()
+
+    if user_key in valid_accounts and any(pw == p.lower() for p in valid_accounts[user_key]["passwords"]):
+        acc = valid_accounts[user_key]
+        return {
+            "success": True,
+            "user": {
+                "id": acc["id"],
+                "role": req.role or acc["role"],
+                "authenticated": True,
+            },
+        }
+    raise HTTPException(status_code=401, detail="Invalid Institutional ID or Password. Access denied.")
