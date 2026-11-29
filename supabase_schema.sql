@@ -169,3 +169,15 @@ CREATE POLICY "Allow anon update student_interventions" ON public.student_interv
 -- Policies for cleaning_audit_logs
 CREATE POLICY "Allow anon read cleaning_audit_logs" ON public.cleaning_audit_logs FOR SELECT TO anon, authenticated USING (true);
 CREATE POLICY "Allow anon insert cleaning_audit_logs" ON public.cleaning_audit_logs FOR INSERT TO anon, authenticated WITH CHECK (true);
+
+-- ------------------------------------------------------------------------------
+-- Role Privileges (Required for PostgREST & Supabase Anon Key)
+-- ------------------------------------------------------------------------------
+GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL TABLES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL SEQUENCES IN SCHEMA public TO anon, authenticated, service_role;
+GRANT ALL ON ALL ROUTINES IN SCHEMA public TO anon, authenticated, service_role;
+
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO anon, authenticated, service_role;
+ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON ROUTINES TO anon, authenticated, service_role;

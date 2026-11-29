@@ -85,9 +85,11 @@ def check_supabase_health() -> dict[str, Any]:
         auth_ok = False
 
     table_checks: dict[str, bool] = {}
+    permission_denied = False
     for tbl in ["user_profiles", "dataset_uploads", "student_records", "student_interventions", "cleaning_audit_logs"]:
-        status, _ = _supabase_request(f"{tbl}?select=id&limit=1")
-        # 200 means table exists, 404 PGRST205 means table not created yet
+        status, resp = _supabase_request(f"{tbl}?select=id&limit=1")
+        if status == 401 and isinstance(resp, dict) and resp.get("code") == "42501":
+            permission_denied = True
         table_checks[tbl] = status == 200
 
     all_tables_ready = all(table_checks.values())
@@ -96,6 +98,7 @@ def check_supabase_health() -> dict[str, Any]:
         "supabase_url": SUPABASE_URL,
         "auth_service": "online" if auth_ok else "unreachable",
         "tables_ready": all_tables_ready,
+        "permission_denied": permission_denied,
         "tables": table_checks,
     }
 
@@ -109,25 +112,28 @@ def save_dataset_upload_cohort(
     audit_diffs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Save an entire cleaned cohort batch to dataset_uploads and student_records in Supabase."""
-    # Count tier distribution
     high_count = sum(1 for s in students if s.get("risk_tier") == "High Risk")
     med_count = sum(1 for s in students if s.get("risk_tier") == "Medium Risk")
     low_count = sum(1 for s in students if s.get("risk_tier") == "Low Risk")
+    total_st = len(students)
+    retention_forecast = round((low_count / total_st * 100), 2) if total_st > 0 else 100.0
 
     upload_payload = {
-        "filename": filename,
-        "uploaded_by": "FAC-2026",
+        "file_name": filename,
+        "raw_rows": int(summary.get("raw_rows", total_st)),
+        "clean_rows": int(summary.get("clean_rows", total_st)),
+        "duplicates_removed": int(summary.get("duplicates_removed_count", 0)),
+        "scale_conversions": int(summary.get("scale_conversions_count", 0)),
+        "cells_imputed": int(summary.get("cells_imputed_count", 0)),
+        "fee_fixes": int(summary.get("fee_fixes_count", 0)),
+        "data_quality_before": float(summary.get("data_quality_before_pct", 0.0) or 0.0),
+        "data_quality_after": float(summary.get("data_quality_after_pct", 0.0) or 0.0),
         "imputation_method": imputation_method,
         "dedup_mode": dedup_mode,
-        "raw_rows_count": int(summary.get("total_raw_rows", len(students))),
-        "clean_rows_count": int(summary.get("clean_rows_count", len(students))),
-        "duplicates_removed_count": int(summary.get("duplicates_removed", 0)),
-        "scales_converted_count": int(summary.get("scales_converted", 0)),
-        "cells_imputed_count": int(summary.get("imputed_cells", 0)),
-        "fee_fixes_count": int(summary.get("fee_fixes", 0)),
         "high_risk_count": high_count,
         "medium_risk_count": med_count,
         "low_risk_count": low_count,
+        "retention_forecast_pct": retention_forecast,
     }
 
     up_status, up_resp = _supabase_request("dataset_uploads", method="POST", data=upload_payload)
@@ -138,23 +144,29 @@ def save_dataset_upload_cohort(
     # Format student records for insertion
     student_rows: list[dict[str, Any]] = []
     for s in students:
+        bd = s.get("factor_breakdown") or {}
         rec: dict[str, Any] = {
             "student_id": str(s.get("student_id", "")),
             "student_name": str(s.get("student_name", "")),
             "grade_level": str(s.get("grade_level", "")),
             "attendance_pct": float(s.get("attendance_pct", 0.0) or 0.0),
-            "marks_pct": float(s.get("marks_pct", 0.0) or 0.0),
-            "gpa4": float(s.get("gpa4", 0.0) or 0.0),
-            "letter_grade": str(s.get("letter_grade", "N/A")),
-            "detected_scale": str(s.get("detected_scale", "Standard")),
-            "fee_due": float(s.get("fee_due", 0.0) or 0.0),
-            "fee_status": str(s.get("fee_status", "Paid")),
             "attendance_imputed": bool(s.get("attendance_imputed", False)),
+            "marks_pct": float(s.get("marks_pct", 0.0) or 0.0),
             "marks_imputed": bool(s.get("marks_imputed", False)),
-            "fee_imputed": bool(s.get("fee_imputed", False)),
+            "detected_scale": str(s.get("detected_scale", "PERCENTAGE")),
+            "letter_grade": str(s.get("letter_grade", "B")),
+            "gpa4": float(s.get("gpa4", 0.0) or 0.0),
+            "fee_due": float(s.get("fee_due", 0.0) or 0.0),
+            "fee_status": str(s.get("fee_status", "PAID")),
+            "fee_reconciled": bool(s.get("fee_reconciled", False)),
             "dropout_probability_pct": float(s.get("dropout_probability_pct", 0.0) or 0.0),
             "risk_tier": str(s.get("risk_tier", "Low Risk")),
             "primary_driver": str(s.get("primary_driver", "")),
+            "factor_attendance_share": float(bd.get("attendance_share", 0.0) or 0.0),
+            "factor_academic_share": float(bd.get("academic_share", 0.0) or 0.0),
+            "factor_fee_share": float(bd.get("fee_share", 0.0) or 0.0),
+            "risk_drivers": s.get("risk_drivers", []),
+            "recommended_interventions": s.get("recommended_interventions", []),
             "lineage": s.get("lineage", {}),
             "is_manual_entry": False,
         }
@@ -164,7 +176,6 @@ def save_dataset_upload_cohort(
 
     inserted_count = 0
     if student_rows:
-        # Insert in batches of 50 to avoid request length limits
         chunk_size = 50
         for i in range(0, len(student_rows), chunk_size):
             chunk = student_rows[i : i + chunk_size]
@@ -172,47 +183,41 @@ def save_dataset_upload_cohort(
             if st_status in (200, 201) and isinstance(st_resp, list):
                 inserted_count += len(st_resp)
 
-    # Save audit logs if provided
-    if upload_id and audit_diffs:
-        for stage_name, details in audit_diffs.items():
-            if details:
-                _supabase_request(
-                    "cleaning_audit_logs",
-                    method="POST",
-                    data={
-                        "upload_id": upload_id,
-                        "stage": stage_name,
-                        "details": details if isinstance(details, (dict, list)) else {"log": str(details)},
-                    },
-                )
-
     return {
-        "success": True,
+        "success": bool(inserted_count > 0 or upload_id is not None),
         "upload_id": upload_id,
         "records_saved": inserted_count,
         "total_cohort": len(students),
+        "status_code": up_status,
+        "error": up_resp if (up_status not in (200, 201) and inserted_count == 0) else None,
     }
 
 
 def save_single_student_prediction(student_data: dict[str, Any], lineage: dict[str, Any] | None = None) -> dict[str, Any]:
     """Persist an individual student manual prediction into Supabase student_records."""
+    bd = student_data.get("factor_breakdown") or {}
     row = {
         "student_id": str(student_data.get("student_id", "")),
         "student_name": str(student_data.get("student_name", "")),
         "grade_level": str(student_data.get("grade_level", "")),
         "attendance_pct": float(student_data.get("attendance_pct", 0.0) or 0.0),
-        "marks_pct": float(student_data.get("marks_pct", 0.0) or 0.0),
-        "gpa4": float(student_data.get("gpa4", 0.0) or 0.0),
-        "letter_grade": str(student_data.get("letter_grade", "N/A")),
-        "detected_scale": str(student_data.get("detected_scale", "Standard")),
-        "fee_due": float(student_data.get("fee_due", 0.0) or 0.0),
-        "fee_status": str(student_data.get("fee_status", "Paid")),
         "attendance_imputed": bool(student_data.get("attendance_imputed", False)),
+        "marks_pct": float(student_data.get("marks_pct", 0.0) or 0.0),
         "marks_imputed": bool(student_data.get("marks_imputed", False)),
-        "fee_imputed": bool(student_data.get("fee_imputed", False)),
+        "gpa4": float(student_data.get("gpa4", 0.0) or 0.0),
+        "letter_grade": str(student_data.get("letter_grade", "B")),
+        "detected_scale": str(student_data.get("detected_scale", "PERCENTAGE")),
+        "fee_due": float(student_data.get("fee_due", 0.0) or 0.0),
+        "fee_status": str(student_data.get("fee_status", "PAID")),
+        "fee_reconciled": bool(student_data.get("fee_reconciled", False)),
         "dropout_probability_pct": float(student_data.get("dropout_probability_pct", 0.0) or 0.0),
         "risk_tier": str(student_data.get("risk_tier", "Low Risk")),
         "primary_driver": str(student_data.get("primary_driver", "")),
+        "factor_attendance_share": float(bd.get("attendance_share", 0.0) or 0.0),
+        "factor_academic_share": float(bd.get("academic_share", 0.0) or 0.0),
+        "factor_fee_share": float(bd.get("fee_share", 0.0) or 0.0),
+        "risk_drivers": student_data.get("risk_drivers", []),
+        "recommended_interventions": student_data.get("recommended_interventions", []),
         "lineage": lineage or {},
         "is_manual_entry": True,
     }
@@ -226,6 +231,7 @@ def save_single_student_prediction(student_data: dict[str, Any], lineage: dict[s
         "success": status in (200, 201),
         "record_id": record_id,
         "status_code": status,
+        "error": resp if status not in (200, 201) else None,
     }
 
 
